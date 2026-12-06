@@ -44,7 +44,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install Linux Chrome, FFmpeg & WebGL dependencies
         run: |
@@ -60,16 +60,8 @@ jobs:
       - name: Build and Render Tiktik Video
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          echo "--- Checking tools & scripts ---"
-          ls -la tools/ || true
-          cat tools/build.mjs 2>/dev/null || true
-
-          if [ -f tools/build.mjs ]; then
-            npm run build || true
-          fi
-
-          npx --yes hyperframes render --help || true
-          npx --yes hyperframes render out.mp4 || node tools/master.mjs || true
+          npm run build
+          node tools/master.mjs out.mp4 -o out.mp4
 
           echo "--- Generated MP4 files ---"
           find . -maxdepth 4 -name "*.mp4" -ls
@@ -78,6 +70,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rendered-tiktik-${{ github.event.inputs.release_tag }}
-          path: ${{ env.PROJECT_DIR }}/**/*.mp4
-          if-no-files-found: warn
+          path: ${{ env.PROJECT_DIR }}/*.mp4
           
