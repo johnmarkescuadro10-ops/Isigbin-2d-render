@@ -61,14 +61,15 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           npm run build
-          node tools/master.mjs out.mp4 -o out.mp4
-
-          echo "--- Generated MP4 files ---"
-          find . -maxdepth 4 -name "*.mp4" -ls
+          echo "--- master.mjs ---"
+          cat tools/master.mjs
+          echo "--- hyperframes render --help ---"
+          npx --yes hyperframes render --help || true
 
       - name: Upload rendered MP4
         uses: actions/upload-artifact@v4
         with:
           name: rendered-tiktik-${{ github.event.inputs.release_tag }}
           path: ${{ env.PROJECT_DIR }}/*.mp4
+          if-no-files-found: warn
           
