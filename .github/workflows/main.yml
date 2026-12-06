@@ -1,0 +1,76 @@
+name: Unzip and Render 2D Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub Release tag containing the project ZIP'
+        required: true
+        default: 'v1.0'
+      zip_file:
+        description: 'Project ZIP filename attached to the Release'
+        required: true
+        default: 'Sigbin-project.zip'
+      quality:
+        description: 'Resolution Scale: 0.5 = 540p | 0.6667 = 720p | 1 = 1080p HD'
+        required: true
+        default: '1'
+      composition:
+        description: 'Composition ID (leave as AUTO to use first main composition)'
+        required: true
+        default: 'AUTO'
+      concurrency:
+        description: 'Render Concurrency (Public ubuntu-latest has 4 vCPUs)'
+        required: true
+        default: '4'
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download ZIP from Release and unzip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ github.event.inputs.release_tag }}" -p "${{ github.event.inputs.zip_file }}"
+          mkdir -p project_src
+          unzip -o "${{ github.event.inputs.zip_file }}" -d project_src
+          PKG_DIR=$(dirname "$(find project_src -maxdepth 3 -name "package.json" | head -n 1)")
+          echo "PROJECT_DIR=$PKG_DIR" >> $GITHUB_ENV
+          echo "Found project in: $PKG_DIR"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Linux Chrome dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libgl1 libegl1
+
+      - name: Install project packages
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+        run: npm install --onnxruntime-node-install-cuda-skip
+
+      - name: Render 2D Video
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          COMP="${{ github.event.inputs.composition }}"
+          if [ "$COMP" = "AUTO" ]; then
+            COMP=$(npx remotion compositions src/index.ts 2>/dev/null | grep -E '^[A-Za-z0-9_-]+' | awk '{print $1}' | grep -vE '^(Sheet-|LineUp)' | head -n 1)
+            echo "Auto-detected composition: $COMP"
+          fi
+          npx remotion render src/index.ts "$COMP" out.mp4 --timeout=180000 --concurrency=${{ github.event.inputs.concurrency }} --scale=${{ github.event.inputs.quality }}
+
+      - name: Upload rendered MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-sigbin-1080p
+          path: ${{ env.PROJECT_DIR }}/out.mp4
+          
