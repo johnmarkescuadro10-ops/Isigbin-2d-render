@@ -6,7 +6,7 @@ on:
       release_tag:
         description: 'GitHub Release tag containing the project ZIP'
         required: true
-        default: 'v2.0'
+        default: 'v1.0'
       quality:
         description: 'Resolution Scale: 0.5 = 540p | 0.6667 = 720p | 1 = 1080p HD'
         required: true
@@ -36,9 +36,18 @@ jobs:
           echo "Downloaded: $ZIP_NAME"
           mkdir -p project_src
           unzip -o "$ZIP_NAME" -d project_src
-          PKG_DIR=$(dirname "$(find project_src -maxdepth 3 -name "package.json" | head -n 1)")
+          echo "--- Top level of project_src ---"
+          ls -la project_src
+          PKG_JSON=$(find project_src -maxdepth 4 -name "package.json" | grep -v "node_modules" | head -n 1)
+          echo "Found package.json at: $PKG_JSON"
+          if [ -n "$PKG_JSON" ]; then
+            PKG_DIR=$(dirname "$PKG_JSON")
+          else
+            PKG_DIR="project_src"
+          fi
           echo "PROJECT_DIR=$PKG_DIR" >> $GITHUB_ENV
-          echo "Found project in: $PKG_DIR"
+          echo "Using PROJECT_DIR=$PKG_DIR"
+          cat "$PKG_DIR/package.json" 2>/dev/null || true
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -54,21 +63,39 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-        run: npm install --onnxruntime-node-install-cuda-skip
+        run: |
+          if [ -f package.json ]; then
+            npm install --onnxruntime-node-install-cuda-skip
+          else
+            echo "No package.json found in ${{ env.PROJECT_DIR }}"
+            exit 1
+          fi
 
       - name: Render 2D/3D Video
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
+          ENTRY="src/index.ts"
+          [ -f "$ENTRY" ] || ENTRY="src/index.tsx"
+          [ -f "$ENTRY" ] || ENTRY="src/Root.tsx"
+          echo "Using entry file: $ENTRY"
+
           COMP="${{ github.event.inputs.composition }}"
           if [ "$COMP" = "AUTO" ]; then
-            COMP=$(npx remotion compositions src/index.ts 2>/dev/null \
+            COMP=$(npx --no-install remotion compositions "$ENTRY" 2>/dev/null \
               | awk '{print $1}' \
               | grep -E '^[A-Za-z][A-Za-z0-9_-]*$' \
               | grep -vE '^(Bundling|Copying|Getting|Storyboard|CharacterSheet|Sheet-|LineUp)' \
               | head -n 1)
             echo "Auto-detected composition: $COMP"
           fi
-          npx remotion render src/index.ts "$COMP" out.mp4 --gl=angle --timeout=240000 --concurrency=${{ github.event.inputs.concurrency }} --scale=${{ github.event.inputs.quality }}
+
+          if [ -z "$COMP" ]; then
+            echo "Could not auto-detect composition. Listing compositions output:"
+            npx --no-install remotion compositions "$ENTRY" || true
+            exit 1
+          fi
+
+          npx --no-install remotion render "$ENTRY" "$COMP" out.mp4 --gl=angle --timeout=240000 --concurrency=${{ github.event.inputs.concurrency }} --scale=${{ github.event.inputs.quality }}
 
       - name: Upload rendered MP4
         uses: actions/upload-artifact@v4
