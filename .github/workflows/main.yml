@@ -1,77 +1,12 @@
-name: Unzip and Render Tiktik Video
-
-on:
-  workflow_dispatch:
-    inputs:
-      release_tag:
-        description: 'GitHub Release tag containing the project ZIP'
-        required: true
-        default: 'v1.0'
-      quality:
-        description: 'Resolution Scale: 0.5 = 540p | 0.6667 = 720p | 1 = 1080p HD'
-        required: true
-        default: '1'
-      composition:
-        description: 'Optional composition name or leave AUTO'
-        required: true
-        default: 'AUTO'
-      concurrency:
-        description: 'Render Workers (Use 2-4)'
-        required: true
-        default: '4'
-
-jobs:
-  render:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download ZIP from Release and unzip
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "${{ github.event.inputs.release_tag }}" -p "*.zip"
-          ZIP_NAME=$(ls *.zip | head -n 1)
-          echo "Downloaded: $ZIP_NAME"
-          mkdir -p project_src
-          unzip -o "$ZIP_NAME" -d project_src
-          PKG_JSON=$(find project_src -maxdepth 4 -name "package.json" | grep -v "node_modules" | head -n 1)
-          PKG_DIR=$(dirname "$PKG_JSON")
-          echo "PROJECT_DIR=$PKG_DIR" >> $GITHUB_ENV
-          echo "Using PROJECT_DIR=$PKG_DIR"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install Linux Chrome, FFmpeg & WebGL dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libgl1 libegl1 libgles2-mesa-dev
-
-      - name: Install project packages
-        working-directory: ${{ env.PROJECT_DIR }}
-        env:
-          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-        run: npm install --onnxruntime-node-install-cuda-skip
-
       - name: Build, Render, and Master Tiktik Video
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           npm run build
-          npx --yes hyperframes render --workers ${{ github.event.inputs.concurrency }} --output raw.mp4
+          npx --yes hyperframes render --workers 2 --no-browser-gpu --output raw.mp4
           if [ -f tools/master.mjs ]; then
             node tools/master.mjs raw.mp4 -o out.mp4
           else
             mv raw.mp4 out.mp4
           fi
           ls -lh *.mp4
-
-      - name: Upload rendered MP4
-        uses: actions/upload-artifact@v4
-        with:
-          name: rendered-tiktik-${{ github.event.inputs.release_tag }}
-          path: ${{ env.PROJECT_DIR }}/out.mp4
           
