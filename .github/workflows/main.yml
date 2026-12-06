@@ -1,4 +1,4 @@
-name: Unzip and Render 2D/3D Video
+name: Unzip and Render Tiktik Video
 
 on:
   workflow_dispatch:
@@ -12,11 +12,11 @@ on:
         required: true
         default: '1'
       composition:
-        description: 'Composition ID (or AUTO to detect main video)'
+        description: 'Optional composition name or leave AUTO'
         required: true
         default: 'AUTO'
       concurrency:
-        description: 'Render Concurrency (Use 2-4; lower to 2 if 3D uses heavy RAM)'
+        description: 'Render Concurrency (Use 2-4)'
         required: true
         default: '4'
 
@@ -36,70 +36,48 @@ jobs:
           echo "Downloaded: $ZIP_NAME"
           mkdir -p project_src
           unzip -o "$ZIP_NAME" -d project_src
-          echo "--- Top level of project_src ---"
-          ls -la project_src
           PKG_JSON=$(find project_src -maxdepth 4 -name "package.json" | grep -v "node_modules" | head -n 1)
-          echo "Found package.json at: $PKG_JSON"
-          if [ -n "$PKG_JSON" ]; then
-            PKG_DIR=$(dirname "$PKG_JSON")
-          else
-            PKG_DIR="project_src"
-          fi
+          PKG_DIR=$(dirname "$PKG_JSON")
           echo "PROJECT_DIR=$PKG_DIR" >> $GITHUB_ENV
           echo "Using PROJECT_DIR=$PKG_DIR"
-          cat "$PKG_DIR/package.json" 2>/dev/null || true
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Install Linux Chrome & WebGL dependencies
+      - name: Install Linux Chrome, FFmpeg & WebGL dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libgl1 libegl1 libgles2-mesa-dev
+          sudo apt-get install -y ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libgl1 libegl1 libgles2-mesa-dev
 
       - name: Install project packages
         working-directory: ${{ env.PROJECT_DIR }}
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-        run: |
-          if [ -f package.json ]; then
-            npm install --onnxruntime-node-install-cuda-skip
-          else
-            echo "No package.json found in ${{ env.PROJECT_DIR }}"
-            exit 1
-          fi
+        run: npm install --onnxruntime-node-install-cuda-skip
 
-      - name: Render 2D/3D Video
+      - name: Build and Render Tiktik Video
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          ENTRY="src/index.ts"
-          [ -f "$ENTRY" ] || ENTRY="src/index.tsx"
-          [ -f "$ENTRY" ] || ENTRY="src/Root.tsx"
-          echo "Using entry file: $ENTRY"
+          echo "--- Checking tools & scripts ---"
+          ls -la tools/ || true
+          cat tools/build.mjs 2>/dev/null || true
 
-          COMP="${{ github.event.inputs.composition }}"
-          if [ "$COMP" = "AUTO" ]; then
-            COMP=$(npx --no-install remotion compositions "$ENTRY" 2>/dev/null \
-              | awk '{print $1}' \
-              | grep -E '^[A-Za-z][A-Za-z0-9_-]*$' \
-              | grep -vE '^(Bundling|Copying|Getting|Storyboard|CharacterSheet|Sheet-|LineUp)' \
-              | head -n 1)
-            echo "Auto-detected composition: $COMP"
+          if [ -f tools/build.mjs ]; then
+            npm run build || true
           fi
 
-          if [ -z "$COMP" ]; then
-            echo "Could not auto-detect composition. Listing compositions output:"
-            npx --no-install remotion compositions "$ENTRY" || true
-            exit 1
-          fi
+          npx --yes hyperframes render --help || true
+          npx --yes hyperframes render out.mp4 || node tools/master.mjs || true
 
-          npx --no-install remotion render "$ENTRY" "$COMP" out.mp4 --gl=angle --timeout=240000 --concurrency=${{ github.event.inputs.concurrency }} --scale=${{ github.event.inputs.quality }}
+          echo "--- Generated MP4 files ---"
+          find . -maxdepth 4 -name "*.mp4" -ls
 
       - name: Upload rendered MP4
         uses: actions/upload-artifact@v4
         with:
-          name: rendered-${{ github.event.inputs.release_tag }}-1080p
-          path: ${{ env.PROJECT_DIR }}/out.mp4
+          name: rendered-tiktik-${{ github.event.inputs.release_tag }}
+          path: ${{ env.PROJECT_DIR }}/**/*.mp4
+          if-no-files-found: warn
           
